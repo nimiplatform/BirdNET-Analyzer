@@ -1,0 +1,78 @@
+schema_version: 2
+manifest_role: submitted-input
+profile: standalone
+app_id: io.github.nimiplatform.birdnet-analyzer
+public_slug: birdnet-analyzer
+carriers:
+  - managed-web
+  - web
+routing_mode: spa
+surface_tone: auto
+access_mode: guest-preview
+locales:
+  en:
+    display_name: BirdNET-Analyzer
+    summary: Local-first acoustic birdsong spectrogram studio and ornithology journal with real FFT/STFT rendering, Web Audio birdsong synthesis, local audio decoding, species detection, Raven .tsv/eBird CSV import-export, sightings integration, and an AI Ornithologist Guide.
+  zh:
+    display_name: BirdNET-Analyzer 鸟鸣声谱分析室
+    summary: 本地优先的鸟类声学声谱分析与观鸟野外日志工作室，内置真实客户端 FFT/STFT 声谱渲染、Web Audio 鸟鸣合成与本地音频解码、声学峰值物种检测、Raven .tsv 与 eBird CSV 导入导出、跨应用观鸟记录集成及按需 AI 鸟类学野外向导。
+app_access:
+  - runtime.consume
+  - integration.provide
+ai_slots:
+  - slot_id: ornithology_guide
+    capability_contract: text.generate
+    label: AI Ornithologist Field Guide
+    description: Interprets detected avian acoustic signatures, peak frequency bands, habitat context, and vocalization notes to produce structured ornithology field dossiers and look-alike comparisons on demand.
+    required: false
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4525
+  web:
+    command: pnpm run dev:web
+    local_port: 4525
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: present
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+metadata:
+  icon: assets/icon.png
+  author: BirdNET-Analyzer contributors (birdnet-team/BirdNET-Analyzer, Cornell Lab of Ornithology & TU Chemnitz); Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/BirdNET-Analyzer
+  support_url: https://github.com/nimiplatform/BirdNET-Analyzer/issues
