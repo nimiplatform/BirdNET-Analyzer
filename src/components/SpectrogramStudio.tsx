@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
 import {
   Check,
+  Cpu,
   Download,
   FileAudio2,
   MapPin,
@@ -12,6 +13,7 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
+import type { BirdNetEngineHealth } from '@/core/birdnetEngine';
 import { sensitivityToMinConfidence } from '@/core/detector';
 import { exportDetectionsToRavenTsv } from '@/core/export-import';
 import {
@@ -37,6 +39,14 @@ interface SpectrogramStudioProps {
   readonly settings: SpectrogramSettings;
   readonly loggedDetectionIds: ReadonlySet<string>;
   readonly uploadError: string | null;
+  readonly engineHealth: BirdNetEngineHealth | null;
+  readonly neuralBusy: boolean;
+  readonly neuralError: string | null;
+  readonly neuralActiveModel: string | null;
+  readonly neuralRavenTsv: string | null;
+  readonly neuralResultsCsv: string | null;
+  readonly onRunBirdNetNeural: () => Promise<void>;
+  readonly onAnalyzeExampleSoundscape: () => Promise<void>;
   readonly onSelectRecording: (id: string) => void;
   readonly onUploadAudioFile: (file: File) => Promise<void>;
   readonly onUpdateSettings: (patch: Partial<SpectrogramSettings>) => void;
@@ -69,6 +79,14 @@ export function SpectrogramStudio({
   settings,
   loggedDetectionIds,
   uploadError,
+  engineHealth,
+  neuralBusy,
+  neuralError,
+  neuralActiveModel,
+  neuralRavenTsv,
+  neuralResultsCsv,
+  onRunBirdNetNeural,
+  onAnalyzeExampleSoundscape,
   onSelectRecording,
   onUploadAudioFile,
   onUpdateSettings,
@@ -225,11 +243,20 @@ export function SpectrogramStudio({
   };
 
   const handleExportRavenTsv = () => {
-    const tsv = exportDetectionsToRavenTsv(detections);
+    const tsv = neuralRavenTsv || exportDetectionsToRavenTsv(detections);
     const baseName = activeRecording.fileName.replace(/\.[^.]+$/, '');
     triggerDownload(
       `${baseName}.BirdNET.selection.table.tsv`,
       new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' }),
+    );
+  };
+
+  const handleExportResultsCsv = () => {
+    if (!neuralResultsCsv) return;
+    const baseName = activeRecording.fileName.replace(/\.[^.]+$/, '');
+    triggerDownload(
+      `${baseName}.BirdNET.results.csv`,
+      new Blob([neuralResultsCsv], { type: 'text/csv;charset=utf-8' }),
     );
   };
 
@@ -512,19 +539,81 @@ export function SpectrogramStudio({
           </div>
         </div>
 
-        {/* Deterministic Acoustic Peak / Chirp Detections Table */}
+        {/* Acoustic / BirdNET 3.0 Neural Detections Table */}
         <div className="rounded-2xl border border-[var(--bn-border)] bg-[var(--bn-bg-elevated)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-[var(--bn-text)]">
-                Acoustic Species Detections ({detections.length})
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-[var(--bn-text)]">
+                  Acoustic Species Detections ({detections.length})
+                </h2>
+                {neuralActiveModel ? (
+                  <span
+                    data-testid="bn-neural-badge"
+                    className="rounded-full bg-[var(--bn-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--bn-accent-strong)]"
+                  >
+                    BirdNET {neuralActiveModel} ONNX Engine
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-[var(--bn-bg-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--bn-text-muted)]">
+                    Quick Client STFT Preview
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[var(--bn-text-muted)]">
-                Detected vocalization bursts above {minConfPct}% confidence — click a row to focus
-                on the spectrogram or log directly to your Field Journal.
+                {neuralActiveModel
+                  ? `Real upstream birdnet_analyzer Python ONNX detections above ${minConfPct}% confidence.`
+                  : `Detected vocalization bursts above ${minConfPct}% confidence — run BirdNET 3.0 Python ONNX for full neural species identification.`}
               </p>
             </div>
+
+            {engineHealth && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="bn-run-neural-btn"
+                  disabled={neuralBusy}
+                  onClick={() => void onRunBirdNetNeural()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bn-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--bn-accent-strong)] disabled:opacity-60"
+                >
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>{neuralBusy ? 'Analyzing (ONNX)…' : 'Run BirdNET 3.0 (ONNX)'}</span>
+                </button>
+                {engineHealth.exampleWavAvailable && (
+                  <button
+                    type="button"
+                    data-testid="bn-run-example-btn"
+                    disabled={neuralBusy}
+                    onClick={() => void onAnalyzeExampleSoundscape()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--bn-border)] bg-[var(--bn-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--bn-text-secondary)] hover:bg-[var(--bn-bg-subtle)] disabled:opacity-60"
+                  >
+                    <span>Analyze soundscape.wav</span>
+                  </button>
+                )}
+                {neuralResultsCsv && (
+                  <button
+                    type="button"
+                    data-testid="bn-export-csv-btn"
+                    onClick={handleExportResultsCsv}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--bn-border)] px-2.5 py-1.5 text-xs font-semibold text-[var(--bn-text-secondary)] hover:bg-[var(--bn-bg-subtle)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>BirdNET CSV</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
+
+          {neuralError && (
+            <div
+              role="alert"
+              data-testid="bn-neural-error"
+              className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+            >
+              {neuralError}
+            </div>
+          )}
 
           {detections.length === 0 ? (
             <div className="mt-3 rounded-xl border border-dashed border-[var(--bn-border-strong)] p-6 text-center text-xs text-[var(--bn-text-muted)]">

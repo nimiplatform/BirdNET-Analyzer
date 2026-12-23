@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { NimiLocalAppTextTurnEvent } from '@nimiplatform/sdk/app';
 import App from '@/App';
-import { setRequireRuntimeOverride } from '@/nimi/runtime';
+import { resetNimiLifecycleStateForTests, setRequireRuntimeOverride } from '@/nimi/runtime';
 
 describe('BirdNET-Analyzer Studio App', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetNimiLifecycleStateForTests();
   });
 
   afterEach(() => {
+    resetNimiLifecycleStateForTests();
     setRequireRuntimeOverride(null);
+    document.querySelectorAll('nimi-shell').forEach((el) => el.remove());
   });
 
   it('renders offline without login, displays spectrogram canvas, and logs acoustic detections', async () => {
@@ -108,6 +111,59 @@ describe('BirdNET-Analyzer Studio App', () => {
 
     await user.click(saveBtn);
     expect(screen.getByTestId('bn-sighting-count')).toHaveTextContent('6');
+  });
+
+  it('clears ephemeral AI drawer session on App Shell 0.28.0 revocation while preserving local field sightings', async () => {
+    const user = userEvent.setup();
+    const shell = document.createElement('nimi-shell') as HTMLElement & {
+      snapshot?: unknown;
+      scope?: unknown;
+    };
+    shell.snapshot = {
+      revoked: false,
+      view: { viewKey: 'view-alice' },
+      identity: { status: 'signed-in' },
+      runtime: { status: 'connected' },
+    };
+    document.body.appendChild(shell);
+
+    render(<App />);
+
+    await user.click(screen.getByTestId('bn-open-ai-btn'));
+    const input = screen.getByTestId('bn-ai-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'Alice private ornithology question' } });
+    expect(input.value).toBe('Alice private ornithology question');
+
+    // Transient null view alone must NOT reset drawer or clear sightings
+    act(() => {
+      shell.snapshot = {
+        revoked: false,
+        view: null,
+        identity: { status: 'guest' },
+        runtime: { status: 'disconnected' },
+      };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    });
+    expect((screen.getByTestId('bn-ai-input') as HTMLTextAreaElement).value).toBe(
+      'Alice private ornithology question',
+    );
+    expect(screen.getByTestId('bn-sighting-count')).toHaveTextContent('5');
+
+    // Explicit revocation MUST reset AI drawer session state while preserving local sightings
+    act(() => {
+      shell.snapshot = {
+        revoked: true,
+        view: null,
+        identity: { status: 'signed-out' },
+        runtime: { status: 'disconnected' },
+      };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    });
+
+    await waitFor(() => {
+      expect((screen.getByTestId('bn-ai-input') as HTMLTextAreaElement).value).toBe('');
+    });
+    expect(screen.getByTestId('bn-sighting-count')).toHaveTextContent('5');
   });
 
   it('surfaces real AI errors in bn-ai-error without faking success', async () => {

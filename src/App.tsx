@@ -4,12 +4,23 @@ import { AiOrnithologistDrawer } from '@/components/AiOrnithologistDrawer';
 import { BirdNetLogo } from '@/components/BirdNetLogo';
 import { FieldJournalView } from '@/components/FieldJournalView';
 import { SpectrogramStudio } from '@/components/SpectrogramStudio';
-import { detectAcousticSpecies } from '@/core/detector';
+import {
+  fetchBirdNetEngineHealth,
+  fetchExampleSoundscapeWav,
+  mapEngineDetectionsToAcousticDetections,
+  runBirdNetEngineAnalysis,
+  type BirdNetEngineHealth,
+} from '@/core/birdnetEngine';
+import { detectAcousticSpecies, sensitivityToMinConfidence } from '@/core/detector';
 import { deriveSeasonFromDate } from '@/core/export-import';
 import { computeStftSpectrogram, formatTimeSec } from '@/core/fft';
 import { PRELOADED_RECORDINGS } from '@/core/species';
 import { loadStudioState, saveStudioState } from '@/core/storage';
-import { decodeUploadedAudioBuffer, synthesizeRecordingPcm } from '@/core/synth';
+import {
+  decodeUploadedAudioBuffer,
+  encodeMonoWavBuffer,
+  synthesizeRecordingPcm,
+} from '@/core/synth';
 import type {
   AcousticDetection,
   BirdNetStudioState,
@@ -26,17 +37,33 @@ type ActiveTab = 'analyzer' | 'journal';
 interface UploadedBufferEntry {
   readonly recording: FieldRecording;
   readonly samples: Float32Array;
+  readonly rawAudioBuffer?: ArrayBuffer;
+}
+
+interface NeuralAnalysisState {
+  readonly recordingId: string;
+  readonly modelVersion: string;
+  readonly detections: readonly AcousticDetection[];
+  readonly ravenTsv: string;
+  readonly resultsCsv: string;
 }
 
 export default function App() {
   const [studioState, setStudioState] = useState<BirdNetStudioState>(() => loadStudioState());
   const [activeTab, setActiveTab] = useState<ActiveTab>('analyzer');
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [accountSessionNonce, setAccountSessionNonce] = useState(0);
   const [uploadedEntries, setUploadedEntries] = useState<readonly UploadedBufferEntry[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [loggedDetectionIds, setLoggedDetectionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [engineHealth, setEngineHealth] = useState<BirdNetEngineHealth | null>(null);
+  const [neuralBusy, setNeuralBusy] = useState(false);
+  const [neuralError, setNeuralError] = useState<string | null>(null);
+  const [neuralResultsByRec, setNeuralResultsByRec] = useState<
+    Readonly<Record<string, NeuralAnalysisState>>
+  >({});
 
   // Latest state ref for passive integration provider queries
   const stateRef = useRef(studioState);
@@ -47,9 +74,24 @@ export default function App() {
     saveStudioState(studioState);
   }, [studioState]);
 
-  // Passive Nimi v2 lifecycle & sightings integration provider (never calls requireNimiRuntime on boot)
+  // Passively detect embedded Python BirdNET 3.0 ONNX engine health
   useEffect(() => {
-    const stopLifecycle = startPassiveNimiLifecycleObserver();
+    let active = true;
+    void fetchBirdNetEngineHealth().then((health) => {
+      if (active && health) setEngineHealth(health);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Passive App Shell 0.28.0 lifecycle & sightings integration provider (zero startup prompts)
+  useEffect(() => {
+    const stopLifecycle = startPassiveNimiLifecycleObserver({
+      onAccountCleared: () => {
+        setAccountSessionNonce((n) => n + 1);
+      },
+    });
     const stopProvider = attachBirdNetSightingsProvider({
       readState: () => stateRef.current,
     });
@@ -88,20 +130,24 @@ export default function App() {
     [pcmSamples, activeRecording.sampleRate],
   );
 
-  // Deterministic acoustic species peak/chirp detection
-  const detections = useMemo(
-    () =>
-      detectAcousticSpecies(spectrogram, {
-        sensitivity: studioState.settings.sensitivity,
-        minFreqHz: studioState.settings.minFreqHz,
-        maxFreqHz: studioState.settings.maxFreqHz,
-        recording: activeRecording,
-      }),
-    [spectrogram, studioState.settings, activeRecording],
-  );
+  // Deterministic acoustic peak detections (fallback preview) OR real BirdNET 3.0 ONNX neural detections
+  const activeNeuralResult = neuralResultsByRec[activeRecording.id] ?? null;
+
+  const detections = useMemo(() => {
+    if (activeNeuralResult) {
+      return activeNeuralResult.detections;
+    }
+    return detectAcousticSpecies(spectrogram, {
+      sensitivity: studioState.settings.sensitivity,
+      minFreqHz: studioState.settings.minFreqHz,
+      maxFreqHz: studioState.settings.maxFreqHz,
+      recording: activeRecording,
+    });
+  }, [activeNeuralResult, spectrogram, studioState.settings, activeRecording]);
 
   const handleSelectRecording = useCallback((id: string) => {
     setUploadError(null);
+    setNeuralError(null);
     setStudioState((prev) => ({ ...prev, activeRecordingId: id }));
   }, []);
 
@@ -114,9 +160,10 @@ export default function App() {
 
   const handleUploadAudioFile = useCallback(async (file: File) => {
     setUploadError(null);
+    setNeuralError(null);
     try {
       const buf = await file.arrayBuffer();
-      const decoded = await decodeUploadedAudioBuffer(buf);
+      const decoded = await decodeUploadedAudioBuffer(buf.slice(0));
       const now = new Date();
       const isoDate = now.toISOString().slice(0, 10);
       const id = `upload-${Date.now()}`;
@@ -134,9 +181,12 @@ export default function App() {
         durationSec: decoded.durationSec,
         sampleRate: decoded.sampleRate,
         sourceType: 'upload',
-        notes: `Decoded locally in browser from ${file.name} (${decoded.samples.length.toLocaleString()} mono PCM samples).`,
+        notes: `Decoded locally from ${file.name} (${decoded.samples.length.toLocaleString()} mono PCM samples).`,
       };
-      setUploadedEntries((prev) => [...prev, { recording: newRecording, samples: decoded.samples }]);
+      setUploadedEntries((prev) => [
+        ...prev,
+        { recording: newRecording, samples: decoded.samples, rawAudioBuffer: buf },
+      ]);
       setStudioState((prev) => ({ ...prev, activeRecordingId: id }));
     } catch (err) {
       setUploadError(
@@ -144,6 +194,109 @@ export default function App() {
       );
     }
   }, []);
+
+  const handleRunBirdNetNeural = useCallback(async () => {
+    setNeuralBusy(true);
+    setNeuralError(null);
+    try {
+      const uploaded = uploadedEntries.find((u) => u.recording.id === activeRecording.id);
+      const wavBuffer =
+        uploaded?.rawAudioBuffer ?? encodeMonoWavBuffer(pcmSamples, spectrogram.sampleRate);
+      const minConf = sensitivityToMinConfidence(studioState.settings.sensitivity);
+      const result = await runBirdNetEngineAnalysis({
+        audioBuffer: wavBuffer,
+        fileName: activeRecording.fileName,
+        minConf,
+        fmin: studioState.settings.minFreqHz,
+        fmax: studioState.settings.maxFreqHz,
+      });
+      const mapped = mapEngineDetectionsToAcousticDetections(
+        result.detections,
+        activeRecording.id,
+        activeRecording.habitat,
+      );
+      setNeuralResultsByRec((prev) => ({
+        ...prev,
+        [activeRecording.id]: {
+          recordingId: activeRecording.id,
+          modelVersion: result.modelVersion,
+          detections: mapped,
+          ravenTsv: result.ravenTsv,
+          resultsCsv: result.resultsCsv,
+        },
+      }));
+    } catch (err) {
+      setNeuralError(
+        err instanceof Error ? err.message : 'BirdNET neural analysis failed.',
+      );
+    } finally {
+      setNeuralBusy(false);
+    }
+  }, [activeRecording, pcmSamples, spectrogram.sampleRate, studioState.settings, uploadedEntries]);
+
+  const handleAnalyzeExampleSoundscape = useCallback(async () => {
+    setNeuralBusy(true);
+    setNeuralError(null);
+    setUploadError(null);
+    try {
+      const exampleId = 'upstream-example-soundscape';
+      let targetRec = uploadedEntries.find((u) => u.recording.id === exampleId)?.recording;
+      if (!targetRec) {
+        const wavBuf = await fetchExampleSoundscapeWav();
+        const decoded = await decodeUploadedAudioBuffer(wavBuf.slice(0));
+        targetRec = {
+          id: exampleId,
+          title: 'Cornell Example Soundscape (soundscape.wav)',
+          subtitle: `Upstream BirdNET fixture · ${(decoded.sampleRate / 1000).toFixed(1)} kHz · ${decoded.durationSec.toFixed(1)}s`,
+          fileName: 'soundscape.wav',
+          locationName: 'Cornell Lab BirdNET Reference Soundscape',
+          latitude: 42.4796,
+          longitude: -76.4514,
+          habitat: 'woodland',
+          season: 'spring',
+          recordedAt: '2024-05-15 06:00',
+          durationSec: decoded.durationSec,
+          sampleRate: decoded.sampleRate,
+          sourceType: 'upload',
+          notes: 'Official upstream BirdNET-Analyzer reference recording (birdnet_analyzer/example/soundscape.wav).',
+        };
+        setUploadedEntries((prev) => [
+          ...prev.filter((u) => u.recording.id !== exampleId),
+          { recording: targetRec!, samples: decoded.samples, rawAudioBuffer: wavBuf },
+        ]);
+      }
+      setStudioState((prev) => ({ ...prev, activeRecordingId: exampleId }));
+
+      const minConf = sensitivityToMinConfidence(studioState.settings.sensitivity);
+      const result = await runBirdNetEngineAnalysis({
+        example: true,
+        minConf,
+        fmin: studioState.settings.minFreqHz,
+        fmax: studioState.settings.maxFreqHz,
+      });
+      const mapped = mapEngineDetectionsToAcousticDetections(
+        result.detections,
+        exampleId,
+        'woodland',
+      );
+      setNeuralResultsByRec((prev) => ({
+        ...prev,
+        [exampleId]: {
+          recordingId: exampleId,
+          modelVersion: result.modelVersion,
+          detections: mapped,
+          ravenTsv: result.ravenTsv,
+          resultsCsv: result.resultsCsv,
+        },
+      }));
+    } catch (err) {
+      setNeuralError(
+        err instanceof Error ? err.message : 'Failed to analyze upstream soundscape.wav.',
+      );
+    } finally {
+      setNeuralBusy(false);
+    }
+  }, [studioState.settings, uploadedEntries]);
 
   const handleLogDetection = useCallback(
     (det: AcousticDetection, recording: FieldRecording) => {
@@ -348,6 +501,14 @@ export default function App() {
             settings={studioState.settings}
             loggedDetectionIds={loggedDetectionIds}
             uploadError={uploadError}
+            engineHealth={engineHealth}
+            neuralBusy={neuralBusy}
+            neuralError={neuralError}
+            neuralActiveModel={activeNeuralResult?.modelVersion ?? null}
+            neuralRavenTsv={activeNeuralResult?.ravenTsv ?? null}
+            neuralResultsCsv={activeNeuralResult?.resultsCsv ?? null}
+            onRunBirdNetNeural={handleRunBirdNetNeural}
+            onAnalyzeExampleSoundscape={handleAnalyzeExampleSoundscape}
             onSelectRecording={handleSelectRecording}
             onUploadAudioFile={handleUploadAudioFile}
             onUpdateSettings={handleUpdateSettings}
@@ -366,6 +527,7 @@ export default function App() {
       {/* On-Demand AI Ornithologist Field Guide Slide-Over Drawer */}
       {aiDrawerOpen && (
         <AiOrnithologistDrawer
+          key={accountSessionNonce}
           recording={activeRecording}
           detections={detections}
           onClose={() => setAiDrawerOpen(false)}

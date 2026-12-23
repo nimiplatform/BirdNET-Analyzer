@@ -7,37 +7,28 @@ import { defineConfig } from 'vite';
 
 const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(({ mode }) => {
-  const isWebCarrier =
-    mode === 'web' || mode === 'web-release' || process.env.NIMI_APP_CARRIER === 'web';
-  const outDir = path.resolve(repoRoot, isWebCarrier ? 'dist-web' : 'dist/renderer');
-
-  return {
-    root: repoRoot,
-    base: isWebCarrier ? '/' : './',
-    plugins: [
-      nimiAppVitePlugin({
-        root: repoRoot,
-        ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: 'web' } } : {}),
-      }),
-      tailwindcss(),
-      react(),
-    ],
-    resolve: {
-      alias: {
-        '@': path.resolve(repoRoot, 'src'),
-      },
+export default defineConfig({
+  root: repoRoot,
+  base: './',
+  plugins: [
+    nimiAppVitePlugin({ root: repoRoot }),
+    tailwindcss(),
+    react(),
+  ],
+  resolve: {
+    alias: {
+      '@': path.resolve(repoRoot, 'src'),
     },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      sourcemap: false,
-      minify: true,
-    },
-    server: {
-      host: '127.0.0.1',
-      port: 4525,
-      strictPort: true,
-    },
-  };
+  },
+  build: {
+    outDir: path.resolve(repoRoot, 'dist/renderer'),
+    emptyOutDir: true,
+    sourcemap: false,
+    minify: true,
+  },
+  server: {
+    host: '127.0.0.1',
+    port: 4525,
+    strictPort: true,
+  },
 });

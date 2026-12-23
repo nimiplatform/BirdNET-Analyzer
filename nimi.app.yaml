@@ -2,20 +2,17 @@ schema_version: 2
 manifest_role: submitted-input
 profile: standalone
 app_id: io.github.nimiplatform.birdnet-analyzer
-public_slug: birdnet-analyzer
 carriers:
-  - managed-web
-  - web
-routing_mode: spa
+  - native
 surface_tone: auto
 access_mode: guest-preview
 locales:
   en:
     display_name: BirdNET-Analyzer
-    summary: Local-first acoustic birdsong spectrogram studio and ornithology journal with real FFT/STFT rendering, Web Audio birdsong synthesis, local audio decoding, species detection, Raven .tsv/eBird CSV import-export, sightings integration, and an AI Ornithologist Guide.
+    summary: Local-first bioacoustics desktop studio embedding the upstream Python BirdNET-Analyzer 3.0 ONNX engine for real species identification from WAV/MP3/FLAC recordings, live STFT spectrograms, Raven .tsv/CSV/eBird exports, and an optional AI Ornithologist Guide.
   zh:
     display_name: BirdNET-Analyzer 鸟鸣声谱分析室
-    summary: 本地优先的鸟类声学声谱分析与观鸟野外日志工作室，内置真实客户端 FFT/STFT 声谱渲染、Web Audio 鸟鸣合成与本地音频解码、声学峰值物种检测、Raven .tsv 与 eBird CSV 导入导出、跨应用观鸟记录集成及按需 AI 鸟类学野外向导。
+    summary: 本地优先的桌面鸟类声学分析室，内置原版 Python BirdNET-Analyzer 3.0 ONNX 引擎，支持 WAV/MP3/FLAC 真实物种识别、实时 STFT 声谱渲染、Raven .tsv/CSV/eBird 导出、观鸟野外日志与按需 AI 鸟类学向导。
 app_access:
   - runtime.consume
   - integration.provide
@@ -23,31 +20,34 @@ ai_slots:
   - slot_id: ornithology_guide
     capability_contract: text.generate
     label: AI Ornithologist Field Guide
-    description: Interprets detected avian acoustic signatures, peak frequency bands, habitat context, and vocalization notes to produce structured ornithology field dossiers and look-alike comparisons on demand.
+    description: Interprets BirdNET species detections, acoustic frequency bands, habitat context, and vocalization notes to produce structured ornithology field dossiers and look-alike comparisons on demand.
     required: false
-remote_access:
-  mode: direct
 storage_policy:
-  kind: nimi-mediated-default
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Electron userData within the Nimi host profile (birdnet-models/)
+      purpose: Local cache of open-weight BirdNET 3.0 ONNX acoustic and geo models downloaded once by upstream birdnet_analyzer on first neural analysis
+      expected_size_band: Approximately 150 MB to 350 MB of cached ONNX model checkpoints and species label files
+    - path_pattern: Electron userData within the Nimi host profile (Local Storage)
+      purpose: Local ornithology field journal sightings, spectrogram display preferences, and habitat notes stored inside the desktop host profile
+      expected_size_band: A few KB to a few MB of plain text sighting records
 build:
   output_dir: dist/renderer
-  build_command: pnpm run build
+  build_command: pnpm run build:electron:production
   test_command: pnpm run test:app
   targets:
-    desktop-universal:
-      payload_path: dist/renderer
-      runtime_entry: payload/index.html
-      build_command: pnpm run build
-    web:
-      payload_path: dist-web
-      runtime_entry: payload/index.html
-      build_command: pnpm run build:web
+    windows-x86_64:
+      payload_path: dist-electron-package/birdnet-analyzer-nimi-shell-win32-x64
+      runtime_entry: payload/birdnet-analyzer-nimi-shell.exe
+      build_command: pnpm run build:electron:production
+    macos-aarch64:
+      payload_path: dist-electron-package/birdnet-analyzer-nimi-shell-darwin-arm64
+      runtime_entry: payload/birdnet-analyzer-nimi-shell.app/Contents/MacOS/birdnet-analyzer-nimi-shell
+      build_command: pnpm run build:electron:production
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:4525
-  web:
-    command: pnpm run dev:web
-    local_port: 4525
+    host_source_directory: src-electron
 safety_profile:
   intended_audience: general
   content_descriptors: []

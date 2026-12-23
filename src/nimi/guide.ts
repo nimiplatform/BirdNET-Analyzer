@@ -12,6 +12,7 @@ import type {
   SeasonType,
 } from '@/core/types';
 import {
+  getNimiAccountEpoch,
   guardNimiRuntime,
   isNimiConnectionRequiredResult,
   registerActiveNimiOperation,
@@ -281,6 +282,7 @@ export async function generateOrnithologyFieldGuide(input: {
   readonly onDelta?: (delta: string, accumulated: string) => void;
   readonly requireRuntimeFn?: RequireRuntimeFn;
 }): Promise<OrnithologyGuideOutcome> {
+  const startEpoch = getNimiAccountEpoch();
   const guard = input.requireRuntimeFn
     ? await input.requireRuntimeFn({
         feature: 'AI Ornithologist Guide',
@@ -298,7 +300,7 @@ export async function generateOrnithologyFieldGuide(input: {
   }
 
   const { scope } = guard;
-  if (scope.signal.aborted || input.signal?.aborted) {
+  if (scope.signal.aborted || input.signal?.aborted || getNimiAccountEpoch() !== startEpoch) {
     return { status: 'cancelled', partialText: '' };
   }
 
@@ -334,15 +336,18 @@ export async function generateOrnithologyFieldGuide(input: {
     const stream = await scope.client.ai.text.streamTurn(turnInput);
     cancelStream = () => stream.cancel();
 
-    if (cancelled || scope.signal.aborted || input.signal?.aborted) {
+    if (cancelled || scope.signal.aborted || input.signal?.aborted || getNimiAccountEpoch() !== startEpoch) {
       await stream.cancel().catch(() => undefined);
-      return { status: 'cancelled', partialText: accumulated };
+      return { status: 'cancelled', partialText: '' };
     }
 
     for await (const event of stream as AsyncIterable<NimiLocalAppTextTurnEvent>) {
-      if (cancelled || scope.signal.aborted || input.signal?.aborted) {
+      if (cancelled || scope.signal.aborted || input.signal?.aborted || getNimiAccountEpoch() !== startEpoch) {
         await stream.cancel().catch(() => undefined);
-        return { status: 'cancelled', partialText: accumulated };
+        return {
+          status: 'cancelled',
+          partialText: getNimiAccountEpoch() === startEpoch ? accumulated : '',
+        };
       }
 
       if (event.type === 'delta' && event.text) {
@@ -360,8 +365,11 @@ export async function generateOrnithologyFieldGuide(input: {
       }
     }
 
-    if (!sawTerminal && cancelled) {
-      return { status: 'cancelled', partialText: accumulated };
+    if ((!sawTerminal && cancelled) || getNimiAccountEpoch() !== startEpoch) {
+      return {
+        status: 'cancelled',
+        partialText: getNimiAccountEpoch() === startEpoch ? accumulated : '',
+      };
     }
 
     const topDetection =

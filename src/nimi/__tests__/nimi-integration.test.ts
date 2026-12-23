@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NimiShellElement } from '@nimiplatform/app-shell';
+import type { NimiAppSessionSnapshot, NimiShellElement } from '@nimiplatform/app-shell';
 import type { NimiAppIntegrationProvider, NimiLocalAppTextTurnEvent } from '@nimiplatform/sdk/app';
 import { PRELOADED_RECORDINGS } from '@/core/species';
 import { createDefaultStudioState } from '@/core/storage';
@@ -11,8 +11,10 @@ import {
 } from '@/nimi/guide';
 import {
   getActiveNimiOperationCount,
+  getNimiAccountEpoch,
   NIMI_CONNECTION_REQUIRED_REASON_CODE,
   registerActiveNimiOperation,
+  resetNimiLifecycleStateForTests,
   setRequireRuntimeOverride,
   startPassiveNimiLifecycleObserver,
 } from '@/nimi/runtime';
@@ -25,46 +27,95 @@ import {
   serveBirdNetSightingsScope,
 } from '@/nimi/sightings-provider';
 
+function makeSnapshot(overrides: {
+  revoked?: boolean;
+  viewKey?: string | null;
+  identityStatus?: 'signed-in' | 'signed-out' | 'guest';
+}): NimiAppSessionSnapshot {
+  const viewKey = overrides.viewKey === undefined ? 'view-alice' : overrides.viewKey;
+  return {
+    revoked: overrides.revoked ?? false,
+    view: viewKey ? ({ viewKey, accountId: viewKey } as unknown as NimiAppSessionSnapshot['view']) : null,
+    identity: {
+      status: overrides.identityStatus ?? (viewKey ? 'signed-in' : 'guest'),
+    } as NimiAppSessionSnapshot['identity'],
+  } as NimiAppSessionSnapshot;
+}
+
 afterEach(() => {
+  resetNimiLifecycleStateForTests();
   setRequireRuntimeOverride(null);
 });
 
-describe('Nimi v2 Passive Lifecycle, Sightings Integration Provider & AI Ornithologist Guide', () => {
-  it('retains local workspace on transient disconnect and aborts active AI operations', () => {
-    const target = new EventTarget() as unknown as NimiShellElement;
+describe('Nimi App Shell 0.28.0 Passive Lifecycle, Sightings Integration Provider & AI Ornithologist Guide', () => {
+  it('treats snapshot.view === null as non-revocation, preserves epoch on transient disconnect, and advances epoch only on revoked / signed-out / viewKey switch', async () => {
+    const shell = new EventTarget() as unknown as NimiShellElement & {
+      snapshot?: NimiAppSessionSnapshot;
+      scope?: unknown;
+    };
+    shell.snapshot = makeSnapshot({ viewKey: 'view-alice', revoked: false, identityStatus: 'signed-in' });
+
     const onTransient = vi.fn();
-    const onRevoked = vi.fn();
+    const onAccountCleared = vi.fn();
 
     const stop = startPassiveNimiLifecycleObserver({
       onTransientDisconnect: onTransient,
-      onRevokedOrDisconnected: onRevoked,
-      resolveShell: async () => target,
+      onAccountCleared,
+      resolveShell: async () => shell,
     });
 
-    const cancelOp = vi.fn();
-    registerActiveNimiOperation(cancelOp);
+    await Promise.resolve();
+    expect(getNimiAccountEpoch()).toBe(0);
+
+    // 1. snapshot.view === null alone is NOT revocation and does NOT advance accountEpoch
+    shell.snapshot = makeSnapshot({ viewKey: null, revoked: false, identityStatus: 'guest' });
+    shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    expect(getNimiAccountEpoch()).toBe(0);
+    expect(onAccountCleared).not.toHaveBeenCalled();
+
+    // 2. Same-view transient disconnect aborts active AI operations but preserves epoch
+    shell.snapshot = makeSnapshot({ viewKey: 'view-alice', revoked: false, identityStatus: 'signed-in' });
+    const cancelOp1 = vi.fn();
+    registerActiveNimiOperation(cancelOp1);
     expect(getActiveNimiOperationCount()).toBe(1);
 
-    // Wait microtask for resolveShell to bind
-    return Promise.resolve().then(() => {
-      target.dispatchEvent(
-        new CustomEvent('nimi:scope-change', {
-          detail: { scope: null, retained: true, reason: 'transient-disconnect' },
-        }),
-      );
-      expect(cancelOp).toHaveBeenCalledTimes(1);
-      expect(getActiveNimiOperationCount()).toBe(0);
-      expect(onTransient).toHaveBeenCalledTimes(1);
-      expect(onRevoked).not.toHaveBeenCalled();
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: { scope: null, viewKey: 'view-alice', retained: true, reason: 'transient-disconnect' },
+      }),
+    );
+    expect(cancelOp1).toHaveBeenCalledTimes(1);
+    expect(getActiveNimiOperationCount()).toBe(0);
+    expect(onTransient).toHaveBeenCalledTimes(1);
+    expect(onAccountCleared).not.toHaveBeenCalled();
+    expect(getNimiAccountEpoch()).toBe(0);
 
-      target.dispatchEvent(
-        new CustomEvent('nimi:scope-change', {
-          detail: { scope: null, retained: false, reason: 'revoked' },
-        }),
-      );
-      expect(onRevoked).toHaveBeenCalledTimes(1);
-      stop();
-    });
+    // 3. Explicit snapshot.revoked === true advances accountEpoch and aborts ops
+    const cancelOp2 = vi.fn();
+    registerActiveNimiOperation(cancelOp2);
+    shell.snapshot = makeSnapshot({ viewKey: null, revoked: true, identityStatus: 'signed-out' });
+    shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    expect(cancelOp2).toHaveBeenCalledTimes(1);
+    expect(getNimiAccountEpoch()).toBe(1);
+    expect(onAccountCleared).toHaveBeenCalledWith('revoked', 1);
+
+    // 4. Sign in as Alice, then switch account to Bob -> advances accountEpoch
+    shell.snapshot = makeSnapshot({ viewKey: 'view-alice', revoked: false, identityStatus: 'signed-in' });
+    shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    expect(getNimiAccountEpoch()).toBe(1);
+
+    shell.snapshot = makeSnapshot({ viewKey: 'view-bob', revoked: false, identityStatus: 'signed-in' });
+    shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    expect(getNimiAccountEpoch()).toBe(2);
+    expect(onAccountCleared).toHaveBeenCalledWith('session-changed', 2);
+
+    // 5. Explicit sign-out advances accountEpoch
+    shell.snapshot = makeSnapshot({ viewKey: null, revoked: false, identityStatus: 'signed-out' });
+    shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: shell.snapshot } }));
+    expect(getNimiAccountEpoch()).toBe(3);
+    expect(onAccountCleared).toHaveBeenCalledWith('signed-out', 3);
+
+    stop();
   });
 
   it('declares sightings integration operations with retryPolicy none & supportsCancel false and dispatches queries', () => {
@@ -234,7 +285,6 @@ describe('Nimi v2 Passive Lifecycle, Sightings Integration Provider & AI Ornitho
     });
     expect(blocked.status).toBe('connection-required');
 
-    // Malformed plain text must NOT fake success
     expect(
       parseOrnithologyGuideResponse('Just some unparsed prose without JSON', {
         recording: PRELOADED_RECORDINGS[0],

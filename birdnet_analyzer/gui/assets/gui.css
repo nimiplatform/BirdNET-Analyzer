@@ -1,0 +1,262 @@
+footer {
+    display: none !important;
+}
+
+/* WebKit's 31px player loses gradio's padding; Chromium's is 54px by itself. */
+audio.standard-player {
+    height: 54px;
+}
+
+/* WebKit keeps the height of the rows gradio hides with visibility: collapse. */
+.sizing-body td,
+.sizing-body td * {
+    height: 0 !important;
+    min-height: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    border-top-width: 0 !important;
+    border-bottom-width: 0 !important;
+    line-height: 0 !important;
+    overflow: hidden !important;
+}
+
+#update-available a {
+    text-decoration: none;
+}
+
+:root {
+    --block-title-text-color: var(--neutral-800);
+    --block-info-text-color: var(--neutral-500);
+    /* A group sets --block-radius to 0 for the blocks it holds. */
+    --notice-radius: var(--block-radius);
+}
+
+#single-file-output td:first-of-type span {
+    text-align: center;
+}
+
+#single-file-output .virtual-row.at-playhead [role=gridcell] {
+    background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+#single-file-spectrogram {
+    align-items: center;
+}
+
+#single-file-spectrogram .form,
+#single-file-spectrogram .block {
+    border: none !important;
+    background: none;
+    padding: 0 !important;
+}
+
+#single-file-spectrogram .prose {
+    color: var(--body-text-color-subdued);
+    text-align: right;
+}
+
+#species-progress-placeholder {
+    height: 5rem;
+}
+
+#embeddings-search-results {
+    max-height: 1107px;
+    overflow: auto;
+    flex-wrap: nowrap;
+    padding-right: 5px;
+}
+
+/* Empty, they still take a gap of their column and draw their border. One selector
+   per :has(): gradio prefixes the rule and splits a list inside it at the comma. */
+#embeddings-search-results:not(:has(.block)):not(:has(button)),
+#embeddings-search-results .row:not(:has(.block)):not(:has(button)),
+.search-database-facts:not(:has(.block)) {
+    display: none;
+}
+
+/* Without its controls, the group shows only the fill that separates them. */
+.embeddings-file-output {
+    background: var(--block-background-fill);
+}
+
+#heart {
+    display: inline;
+    background-color: white;
+    border-radius: 3px;
+    margin-right: 3px;
+    padding: 1px;
+}
+
+.dark #heart {
+    filter: invert(1);
+    mix-blend-mode: screen;
+}
+
+/* Beside the taller map the group would stretch and show its grey background. */
+.species-coordinates {
+    flex-grow: 0;
+}
+
+.gr-group>div.styler>div.block {
+    border-style: none !important;
+}
+
+.path-textbox input {
+    overflow: hidden !important;
+    white-space: nowrap !important;
+    resize: none !important;
+    text-overflow: ellipsis !important;
+    text-align: left !important;
+}
+
+.info-accordion-dark {
+    background-color: #2980b9;
+}
+
+.info-accordion-dark button span {
+    font-weight: bolder;
+}
+
+.info-accordion {
+    background-color: rgba(17, 38, 224, 0.6);
+}
+
+.info-accordion p,
+.info-accordion li,
+.info-accordion strong {
+    color: white;
+}
+
+.info-accordion button {
+    color: white;
+    font-weight: bolder;
+}
+
+.info-accordion button span {
+    font-weight: bolder;
+}
+
+.eval-metrics-table .virtual-table-viewport,
+.eval-overall-footer .virtual-table-viewport {
+    scrollbar-gutter: stable;
+}
+
+.eval-overall-footer {
+    border-top: 2px solid var(--body-text-color) !important;
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
+}
+
+.eval-overall-footer .header-table {
+    display: none !important;
+}
+
+.eval-metrics-table .header-content .header {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+}
+
+.eval-overall-footer .virtual-row {
+    font-weight: var(--weight-semibold);
+}
+
+.eval-selection > .wrap:last-child,
+.eval-selection .wrap-inner {
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.model-facts.panel {
+    padding: var(--spacing-lg) var(--spacing-md);
+}
+
+.model-facts .form {
+    background: none;
+    border: none;
+    box-shadow: none;
+    gap: 0;
+}
+
+.model-facts .form > .block {
+    background: none;
+    border-width: 0 0 0 1px !important;
+    border-color: var(--border-color-primary);
+    border-radius: 0;
+    padding: var(--spacing-xs) var(--spacing-xl);
+}
+
+.model-facts .form > .block:first-child {
+    border-width: 0 !important;
+}
+
+.model-facts [data-testid="block-info"] {
+    color: var(--block-info-text-color);
+    font-size: var(--block-info-text-size);
+    margin-bottom: var(--spacing-xxs);
+}
+
+.model-facts textarea {
+    background: none;
+    border: none;
+    box-shadow: none;
+    color: var(--body-text-color);
+    -webkit-text-fill-color: var(--body-text-color);
+    cursor: default;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    height: auto !important;
+    opacity: 1;
+    padding: 0;
+    resize: none;
+}
+
+.dark {
+    --notice-background-fill: #45171a;
+    --info-notice-background-fill: #12305e;
+    --info-notice-border-color: var(--secondary-500);
+}
+
+.block.model-facts-warning,
+.block.training-refusal,
+.block.species-list-notice {
+    background: var(--notice-background-fill, var(--error-background-fill));
+    border: 1px solid var(--error-border-color);
+    border-radius: var(--notice-radius);
+    padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.block.model-facts-warning .prose {
+    color: var(--error-text-color);
+}
+
+.block.info-notice {
+    background: var(--info-notice-background-fill, var(--secondary-50));
+    border: 1px solid var(--info-notice-border-color, var(--secondary-700));
+    border-radius: var(--notice-radius);
+    padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.block.run-summary .md code {
+    display: inline;
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.block.model-download-note,
+.block.stored-models-info {
+    padding: var(--spacing-sm) var(--spacing-xl);
+}
+
+.block.model-download-note .prose,
+.block.stored-models-info .prose {
+    color: var(--block-info-text-color);
+    font-size: var(--block-info-text-size);
+}
+
+[data-testid="toast-text"] {
+    white-space: pre-line;
+}
